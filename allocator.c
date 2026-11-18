@@ -12,8 +12,8 @@
 #define ALIGN_DOWN(x) (((x) / ALIGNMENT) * ALIGNMENT)
 #define ALIGNMENT_NO(x) ((x) / ALIGNMENT)
 
-static uint8_t *heap_ptr;
-static size_t heap_size;
+static uint8_t *heap_ptr = NULL;
+static size_t heap_size = 0;
 
 typedef struct {
     size_t block_size;
@@ -34,7 +34,7 @@ int mm_init(uint8_t *ptr, size_t size) {
 
     BlockHeader *header_ptr = (BlockHeader *)(heap_ptr + ALIGN_UP(PATTERN_SIZE));
     header_ptr->block_size = heap_size - ALIGN_UP(PATTERN_SIZE);
-    header_ptr->prev_block_size = NULL;
+    header_ptr->prev_block_size = 0;
     header_ptr->is_free = true;
 
     return 0;
@@ -44,7 +44,7 @@ void *mm_malloc(size_t data_size) {
     uint8_t *block_ptr = heap_ptr + ALIGN_UP(PATTERN_SIZE);
     uint8_t *heap_end = heap_ptr + heap_size;
 
-    while (block_ptr <= heap_end) {
+    while (block_ptr < heap_end) {
         BlockHeader *header_ptr = (BlockHeader *)block_ptr;
 
         size_t data_space = header_ptr->block_size - ALIGN_UP(sizeof(BlockHeader));
@@ -72,7 +72,7 @@ void *mm_malloc(size_t data_size) {
 }
 
 size_t mm_read(void *ptr, size_t offset, void *buf, size_t len) {
-    BlockHeader *header_ptr = (BlockHeader *)((uint8_t)ptr - ALIGN_UP(sizeof(BlockHeader)));
+    BlockHeader *header_ptr = (BlockHeader *)((uint8_t *)ptr - ALIGN_UP(sizeof(BlockHeader)));
 
     size_t data_space = header_ptr->block_size - ALIGN_UP(sizeof(BlockHeader));
 
@@ -86,7 +86,7 @@ size_t mm_read(void *ptr, size_t offset, void *buf, size_t len) {
 }
 
 size_t mm_write(void *ptr, size_t offset, const void *src, size_t len) {
-    BlockHeader *header_ptr = (BlockHeader *)((uint8_t)ptr - ALIGN_UP(sizeof(BlockHeader)));
+    BlockHeader *header_ptr = (BlockHeader *)((uint8_t *)ptr - ALIGN_UP(sizeof(BlockHeader)));
 
     size_t data_space = header_ptr->block_size - ALIGN_UP(sizeof(BlockHeader));
 
@@ -102,22 +102,16 @@ size_t mm_write(void *ptr, size_t offset, const void *src, size_t len) {
 void mm_free(void *ptr) {
     uint8_t *heap_end = heap_ptr + heap_size;
 
-    uint8_t *block_ptr = (uint8_t *)ptr;
-    BlockHeader *header_ptr = (BlockHeader *)((uint8_t *)ptr - ALIGN_UP(sizeof(BlockHeader)));
+    uint8_t *block_ptr = (uint8_t *)ptr - ALIGN_UP(sizeof(BlockHeader));
+    BlockHeader *header_ptr = (BlockHeader *)block_ptr;
 
     if (header_ptr->is_free) {
-        return -1;
+        return;
     }
 
     uint8_t *next_block_ptr = block_ptr + header_ptr->block_size;
-    while (next_block_ptr <= heap_end && ((BlockHeader *)next_block_ptr)->is_free) {
-        next_block_ptr += ((BlockHeader *)next_block_ptr)->block_size;
-    }
 
     uint8_t *prev_block_ptr = block_ptr - header_ptr->prev_block_size;
-    while (prev_block_ptr >= heap_ptr + ALIGN_UP(PATTERN_SIZE) && ((BlockHeader *)prev_block_ptr)->is_free) {
-        prev_block_ptr -= ((BlockHeader *)prev_block_ptr)->block_size;
-    }
 
     uint8_t *free_block_ptr = prev_block_ptr + ((BlockHeader *)prev_block_ptr)->block_size;
     BlockHeader *free_header_ptr = (BlockHeader *)free_block_ptr;
