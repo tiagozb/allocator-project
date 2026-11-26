@@ -19,18 +19,27 @@ static size_t heap_size = 0;
 typedef struct {
 
     size_t next; /* Offset to the next block, or 0 if at end */
-    size_t prev; /* Offset to the previous block, or 0 if at end */
+    size_t prev; /* Offset to the previous block, or 0 if at start */
 
     size_t size; /* For a free block, the size of the available space, for an allocated block, the size of the data requested */
     uint32_t free; /* To determine a free or allocated block */
     uint32_t id; /* To detect a valid pointer for a given memory block */
 
-    uint32_t metadata_checksum;
-    uint32_t payload_checksum;
+    uint32_t metadata_checksum; /* To validate the metadata for a block */
+    uint32_t payload_checksum; /* To validate the block's data on read */
 
 } BlockHeader;
 
+typedef struct {
+
+    uint8_t pattern[PATTERN_SIZE];
+    uint32_t pattern_checksum;
+
+} HeapPattern;
+
 _Static_assert(sizeof(BlockHeader) <= ALIGNMENT, "Error: Header is more than 40 bytes");
+_Static_assert(sizeof(HeapPattern) <= ALIGNMENT, "Error: Pattern storage is more than 40 bytes")
+
 
 /* MAIN FUNCTIONS */
 

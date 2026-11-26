@@ -1,7 +1,6 @@
 # Compiled binaries
 liballocator.so
 testharness
-*.o
 
 # Local development files
 Dockerfile
