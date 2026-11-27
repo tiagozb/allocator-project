@@ -18,8 +18,8 @@ static size_t heap_size = 0;
 
 typedef struct {
 
-    size_t next; /* Offset to the next block, or 0 if at end */
-    size_t prev; /* Offset to the previous block, or 0 if at start */
+    size_t next; /* Offset to the next block, or to end of heap if at end */
+    size_t prev; /* Offset to the previous block, or start of heap if at start */
 
     size_t size; /* For a free block, the size of the available space, for an allocated block, the size of the data requested */
     uint32_t free; /* To determine a free or allocated block */
@@ -43,6 +43,9 @@ _Static_assert(sizeof(HeapPattern) <= ALIGNMENT, "Error: Pattern storage is more
 /* MAIN FUNCTIONS */
 
 int mm_init(uint8_t *heap_init, size_t heap_size_init) {
+
+    /* Validating initial heap */
+
     size_t min_heap_size = 3 * ALIGNMENT;
 
     if (heap_init == NULL || heap_size_init < min_heap_size) return -1;
@@ -50,10 +53,22 @@ int mm_init(uint8_t *heap_init, size_t heap_size_init) {
     heap = heap_init;
     heap_size = ALIGN_DOWN(heap_size_init);
 
+    /* Detecting heap pattern */
+
+    uint8_t pattern[PATTERN_SIZE];
+    memcpy(pattern, heap, PATTERN_SIZE);
+
+    HeapPattern heap_pattern = {0};
+    memcpy(heap_pattern.pattern, pattern, PATTERN_SIZE);
+
+    memcpy(heap, &heap_pattern, sizeof(HeapPattern));
+
+    /* Writing first block */
+
     BlockHeader head = {0};
 
-    head.next = 0;
-    head.prev = 0;
+    head.next = heap_size - ALIGNMENT;
+    head.prev = ALIGNMENT;
 
     head.size = heap_size - 2 * ALIGNMENT;
     head.id = HEADER_ID;
@@ -84,7 +99,7 @@ void *mm_malloc(size_t data_size) {
 
             /* Block splitting logic */
 
-            if (space >= 2 * ALIGNMENT) {
+            if (space >= ALIGNMENT) {
 
                 BlockHeader split_header = {0};
 
@@ -141,19 +156,53 @@ size_t mm_write(void *ptr, size_t offset, const void *src, size_t len) {
 }
 
 void mm_free(void *ptr) {
- 
+    
+    uint8_t *header_ptr = (uint8_t *)ptr - ALIGNMENT;
+
     BlockHeader header = {0};
-    memcpy(&header, (uint8_t *)ptr - ALIGNMENT, sizeof(BlockHeader));
+    memcpy(&header, header_ptr, sizeof(BlockHeader));
 
     if (header.id != HEADER_ID || header.free) return;
 
     /* Coalescing logic */
 
-    if (header.next != 0) {
-        
-    }
+    BlockHeader next_header = {0};
+    memcpy(&next_header, header_ptr + header.next, sizeof(BlockHeader));
+
     BlockHeader prev_header = {0};
+    memcpy(&prev_header, header_ptr - header.prev, sizeof(BlockHeader));
+
+    BlockHeader new_header = {0};
+    memcpy(&new_header, &header, sizeof(BlockHeader));
+
+    new_header.free = true;
+
+
+    if (next_header.id == HEADER_ID && next_header.free) {
+
+        new_header.next += next_header.next;
+    }
+
+    if (prev_header.id == HEADER_ID && prev_header.free) {
+
+        new_header.next += prev_header.next;
+        new_header.prev = prev_header.prev;
+
+        header_ptr -= header.prev;
+    }
+
+    new_header.size = new_header.next - ALIGNMENT;
+
+    memcpy(header_ptr, &new_header, sizeof(BlockHeader));
+
+    HeapPattern heap_pattern = {0};
+    memcpy(&heap_pattern, heap, sizeof(HeapPattern));
+
+    for (size_t i = 0; i > ALIGNMENT / PATTERN_SIZE; i++) {
+        memcpy(header_ptr + ALIGNMENT + PATTERN_SIZE * i, heap_pattern.pattern, PATTERN_SIZE);
+    }
+
 
 }
 
-/* HELPER FUNCTIONS */
+/* CHECKSUM FUNCTIONS */
