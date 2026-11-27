@@ -38,8 +38,7 @@ typedef struct {
 } HeapPattern;
 
 _Static_assert(sizeof(BlockHeader) <= ALIGNMENT, "Error: Header is more than 40 bytes");
-_Static_assert(sizeof(HeapPattern) <= ALIGNMENT, "Error: Pattern storage is more than 40 bytes")
-
+_Static_assert(sizeof(HeapPattern) <= ALIGNMENT, "Error: Pattern storage is more than 40 bytes");
 
 /* MAIN FUNCTIONS */
 
@@ -69,12 +68,12 @@ void *mm_malloc(size_t data_size) {
 
     if (data_size == 0) return NULL;
 
-    BlockHeader header = {0};
-    memcpy(&header, heap + ALIGNMENT, sizeof(BlockHeader));
-
     size_t heap_offset = ALIGNMENT;
 
     while (heap_offset < heap_size) {
+
+        BlockHeader header = {0};
+        memcpy(&header, heap + heap_offset, sizeof(BlockHeader));
 
         if (header.free && data_size <= header.size) {
 
@@ -96,7 +95,7 @@ void *mm_malloc(size_t data_size) {
                 split_header.free = true;
                 split_header.id = HEADER_ID;
 
-                header.next = split_header.prev;
+                header.next -= space;
                 
                 memcpy(heap + heap_offset + header.next, &split_header, sizeof(BlockHeader));
 
@@ -104,7 +103,7 @@ void *mm_malloc(size_t data_size) {
 
             memcpy(heap + heap_offset, &header, sizeof(BlockHeader));
 
-            return &header + ALIGNMENT;
+            return heap + heap_offset + ALIGNMENT;
         }
 
         if (header.next == 0) return NULL;
@@ -150,9 +149,9 @@ void mm_free(void *ptr) {
 
     /* Coalescing logic */
 
-    if (header )
-    BlockHeader next_header = {0};
-    
+    if (header.next != 0) {
+        
+    }
     BlockHeader prev_header = {0};
 
 }
