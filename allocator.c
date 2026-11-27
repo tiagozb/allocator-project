@@ -33,12 +33,26 @@ typedef struct {
 typedef struct {
 
     uint8_t pattern[PATTERN_SIZE];
-    uint32_t pattern_checksum;
+    uint32_t checksum;
 
 } HeapPattern;
 
 _Static_assert(sizeof(BlockHeader) <= ALIGNMENT, "Error: Header is more than 40 bytes");
 _Static_assert(sizeof(HeapPattern) <= ALIGNMENT, "Error: Pattern storage is more than 40 bytes");
+
+/* CHECKSUM FUNCTION */
+
+uint32_t calculate_checksum(uint8_t *ptr, size_t len) {
+    uint32_t crc = 0xffffffff;
+    for (size_t i = 0; i < len; i++) {
+        uint8_t byte = ptr[i];
+        crc = crc ^ byte;
+        for (uint8_t j = 8; j > 0; --j) {
+            crc = (crc >> 1) ^ (0xEDB88320 & (-(crc & 1)));
+        }
+    }
+    return crc ^ 0xffffffff;
+}
 
 /* MAIN FUNCTIONS */
 
@@ -61,6 +75,8 @@ int mm_init(uint8_t *heap_init, size_t heap_size_init) {
     HeapPattern heap_pattern = {0};
     memcpy(heap_pattern.pattern, pattern, PATTERN_SIZE);
 
+    heap_pattern.checksum = calculate_checksum(heap, PATTERN_SIZE);
+
     memcpy(heap, &heap_pattern, sizeof(HeapPattern));
 
     /* Writing first block */
@@ -71,8 +87,10 @@ int mm_init(uint8_t *heap_init, size_t heap_size_init) {
     head.prev = ALIGNMENT;
 
     head.size = heap_size - 2 * ALIGNMENT;
-    head.id = HEADER_ID;
     head.free = true;
+    head.id = HEADER_ID;
+
+    head.metadata_checksum = calculate_checksum((uint8_t *)&head, offsetof(BlockHeader, metadata_checksum));
 
     memcpy(heap + ALIGNMENT, &head, sizeof(BlockHeader));
 
@@ -89,6 +107,7 @@ void *mm_malloc(size_t data_size) {
 
         BlockHeader header = {0};
         memcpy(&header, heap + heap_offset, sizeof(BlockHeader));
+        if (header.metadata_checksum != calculate_checksum((uint8_t *)&header, offsetof(BlockHeader, metadata_checksum))) return NULL;
 
         if (header.free && data_size <= header.size) {
 
@@ -140,15 +159,19 @@ void *mm_malloc(size_t data_size) {
 }
 
 size_t mm_read(void *ptr, size_t offset, void *buf, size_t len) {
+    
+    uint8_t *byte = (uint8_t *)ptr;
 
-    if (ptr < heap + 2 * ALIGNMENT || ptr > heap + heap_size || ptr == NULL) return 0;
+    if (byte < heap + 2 * ALIGNMENT || byte > heap + heap_size || byte == NULL) return 0;
 
     BlockHeader header = {0};
-    memcpy(&header, (uint8_t *)ptr - ALIGNMENT, sizeof(BlockHeader));
+    memcpy(&header, byte - ALIGNMENT, sizeof(BlockHeader));
 
     if (header.id != HEADER_ID || offset > header.size || len > header.size - offset || header.free) return 0;
 
-    uint8_t *read = (uint8_t *)ptr + offset;
+    if (header.payload_checksum != calculate_checksum(byte, header.size)) return 0;
+
+    uint8_t *read = byte + offset;
     memcpy((uint8_t *)buf, read, len);
 
     return len;
@@ -157,15 +180,20 @@ size_t mm_read(void *ptr, size_t offset, void *buf, size_t len) {
 
 size_t mm_write(void *ptr, size_t offset, const void *src, size_t len) {
 
-    if (ptr < heap + 2 * ALIGNMENT || ptr > heap + heap_size || ptr == NULL) return 0;
+    uint8_t *byte = (uint8_t *)ptr;
+
+    if (byte < heap + 2 * ALIGNMENT || byte > heap + heap_size || byte == NULL) return 0;
 
     BlockHeader header = {0};
-    memcpy(&header, (uint8_t *)ptr - ALIGNMENT, sizeof(BlockHeader));
+    memcpy(&header, byte - ALIGNMENT, sizeof(BlockHeader));
 
     if (header.id != HEADER_ID || offset > header.size || len > header.size - offset || header.free) return 0;
 
-    uint8_t *write = (uint8_t *)ptr + offset;
+    uint8_t *write = byte + offset;
     memcpy(write, (uint8_t *)src, len);
+
+    header.payload_checksum = calculate_checksum(byte, header.size);
+    memcpy(byte - ALIGNMENT, &header, sizeof(BlockHeader));
 
     return len;
 
@@ -173,9 +201,11 @@ size_t mm_write(void *ptr, size_t offset, const void *src, size_t len) {
 
 void mm_free(void *ptr) {
     
-    if (ptr < heap + 2 * ALIGNMENT || ptr > heap + heap_size || ptr == NULL) return;
+    uint8_t *byte = (uint8_t *)ptr;
 
-    uint8_t *header_ptr = (uint8_t *)ptr - ALIGNMENT;
+    if (byte < heap + 2 * ALIGNMENT || byte > heap + heap_size || byte == NULL) return;
+
+    uint8_t *header_ptr = (uint8_t *)byte - ALIGNMENT;
 
     BlockHeader header = {0};
     memcpy(&header, header_ptr, sizeof(BlockHeader));
@@ -227,11 +257,4 @@ void mm_free(void *ptr) {
         memcpy(header_ptr + new_header.next, &header_after_free, sizeof(BlockHeader));
 
     }
-
-}
-
-/* HELPER FUNCTIONS */
-
-bool validate_header(BlockHeader header) {
-
 }
