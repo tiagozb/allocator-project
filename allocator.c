@@ -99,7 +99,7 @@ void *mm_malloc(size_t data_size) {
 
             /* Block splitting logic */
 
-            if (space >= ALIGNMENT) {
+            if (space >= 2 * ALIGNMENT) {
 
                 BlockHeader split_header = {0};
 
@@ -112,6 +112,17 @@ void *mm_malloc(size_t data_size) {
 
                 header.next -= space;
                 
+                BlockHeader next_header = {0};
+
+                memcpy(&next_header, heap + heap_offset + header.next + split_header.next, sizeof(BlockHeader));
+
+                if (next_header.id == HEADER_ID) {
+
+                    next_header.prev = space;
+                    memcpy(heap + heap_offset + header.next + split_header.next, &next_header, sizeof(BlockHeader));
+
+                }
+
                 memcpy(heap + heap_offset + header.next, &split_header, sizeof(BlockHeader));
 
             }
@@ -121,9 +132,8 @@ void *mm_malloc(size_t data_size) {
             return heap + heap_offset + ALIGNMENT;
         }
 
-        if (header.next == 0) return NULL;
-
         heap_offset += header.next;
+
     }
     
     return NULL;
@@ -131,32 +141,40 @@ void *mm_malloc(size_t data_size) {
 
 size_t mm_read(void *ptr, size_t offset, void *buf, size_t len) {
 
+    if (ptr < heap + 2 * ALIGNMENT || ptr > heap + heap_size || ptr == NULL) return 0;
+
     BlockHeader header = {0};
     memcpy(&header, (uint8_t *)ptr - ALIGNMENT, sizeof(BlockHeader));
 
-    if (header.id != HEADER_ID || header.size < offset + len || header.free) return 0;
+    if (header.id != HEADER_ID || offset > header.size || len > header.size - offset || header.free) return 0;
 
     uint8_t *read = (uint8_t *)ptr + offset;
     memcpy((uint8_t *)buf, read, len);
+
     return len;
 
 }
 
 size_t mm_write(void *ptr, size_t offset, const void *src, size_t len) {
 
+    if (ptr < heap + 2 * ALIGNMENT || ptr > heap + heap_size || ptr == NULL) return 0;
+
     BlockHeader header = {0};
     memcpy(&header, (uint8_t *)ptr - ALIGNMENT, sizeof(BlockHeader));
 
-    if (header.id != HEADER_ID || header.size < offset + len || header.free) return 0;
+    if (header.id != HEADER_ID || offset > header.size || len > header.size - offset || header.free) return 0;
 
     uint8_t *write = (uint8_t *)ptr + offset;
     memcpy(write, (uint8_t *)src, len);
+
     return len;
 
 }
 
 void mm_free(void *ptr) {
     
+    if (ptr < heap + 2 * ALIGNMENT || ptr > heap + heap_size || ptr == NULL) return;
+
     uint8_t *header_ptr = (uint8_t *)ptr - ALIGNMENT;
 
     BlockHeader header = {0};
@@ -177,11 +195,7 @@ void mm_free(void *ptr) {
 
     new_header.free = true;
 
-
-    if (next_header.id == HEADER_ID && next_header.free) {
-
-        new_header.next += next_header.next;
-    }
+    if (next_header.id == HEADER_ID && next_header.free) new_header.next += next_header.next;
 
     if (prev_header.id == HEADER_ID && prev_header.free) {
 
@@ -198,11 +212,26 @@ void mm_free(void *ptr) {
     HeapPattern heap_pattern = {0};
     memcpy(&heap_pattern, heap, sizeof(HeapPattern));
 
-    for (size_t i = 0; i > ALIGNMENT / PATTERN_SIZE; i++) {
+    for (size_t i = 0; i < new_header.size / PATTERN_SIZE; i++) {
+
         memcpy(header_ptr + ALIGNMENT + PATTERN_SIZE * i, heap_pattern.pattern, PATTERN_SIZE);
+
     }
 
+    BlockHeader header_after_free = {0};
+    memcpy(&header_after_free, header_ptr + new_header.next, sizeof(BlockHeader));
+
+    if (header_after_free.id == HEADER_ID) {
+
+        header_after_free.prev = new_header.next;
+        memcpy(header_ptr + new_header.next, &header_after_free, sizeof(BlockHeader));
+
+    }
 
 }
 
-/* CHECKSUM FUNCTIONS */
+/* HELPER FUNCTIONS */
+
+bool validate_header(BlockHeader header) {
+
+}
