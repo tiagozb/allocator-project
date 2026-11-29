@@ -81,11 +81,15 @@ static bool valid_pattern_storage(PatternStorage pattern_storage) {
     return checksum(pattern_storage.pattern, PATTERN_SIZE) == pattern_storage.checksum;
 }
 
-static bool valid_metadata(BlockHeader *header) {
-    return checksum(header, offsetof(BlockHeader, metadata_checksum)) == header->metadata_checksum;
+static bool valid_metadata(BlockHeader header) {
+    return checksum(&header, offsetof(BlockHeader, metadata_checksum)) == header.metadata_checksum;
 }
 
 static void validate_free_block(BlockHeader *header, void *payload, void *pattern) {
+
+    /* Checks the pattern of a free block for corruption. */
+    /* Sets state to quarantined and saves the header in heap if corrupted */
+
     uint8_t *byte = (uint8_t *)payload;
     if (!valid_pattern(byte, size(*header), pattern)) {
         header->state = QUARANTINED;
@@ -96,6 +100,10 @@ static void validate_free_block(BlockHeader *header, void *payload, void *patter
 }
 
 static void validate_allocated_block(BlockHeader *header, void *payload) {
+
+    /* Checks the payload checksum of an allocated block for corruption. */
+    /* Sets state to quarantined and saves the header in heap if corrupted */
+
     uint8_t *byte = (uint8_t *)payload;
     if (header->payload_checksum != checksum(byte, size(*header))){
         header->state = QUARANTINED;
@@ -161,60 +169,80 @@ void *mm_malloc(size_t data_size) {
         BlockHeader header = {0};
         memcpy(&header, heap + heap_offset, sizeof(BlockHeader));
 
-        if (!valid_metadata(&header)) return NULL;
+        if (!valid_metadata(header)) {
+            heap_offset += ALIGNMENT;
+            continue;
+        }
         
-        if (header.state == FREE && data_size <= size(header)) {
+        if (header.state != FREE || data_size > size(header)) {
+            heap_offset += header.next;
+            continue;
+        }
 
-            validate_free_block(&header, heap + heap_offset + ALIGNMENT, pattern_storage.pattern);
+        validate_free_block(&header, heap + heap_offset + ALIGNMENT, pattern_storage.pattern);
 
-            if (header.state != QUARANTINED) {
+        if (header.state == QUARANTINED) {
+            heap_offset += header.next;
+            continue;
+        }
 
-                size_t space = size(header) - ALIGN_UP(data_size);
+        size_t space = size(header) - ALIGN_UP(data_size);
 
-                header.data_size = data_size;
-                header.state = ALLOCATED;
+        header.data_size = data_size;
+        header.state = ALLOCATED;
 
-                /* Block splitting logic */
+        /* Block splitting logic */
 
-                if (space >= 2 * ALIGNMENT) {
+        if (space < 2 * ALIGNMENT) {
 
-                    BlockHeader split_header = {0};
-
-                    split_header.next = space;
-                    split_header.prev = header.next - space;
-
-                    split_header.state = FREE;
-
-                    header.next -= space;
-                    
-                    if (heap_offset + header.next + split_header.next < heap_size) {
-                        
-                        BlockHeader next_header = {0};
-                        memcpy(&next_header, heap + heap_offset + header.next + split_header.next, sizeof(BlockHeader));
-
-                        if (valid_metadata(&next_header)) {
-
-                            next_header.prev = space;
-                            next_header.metadata_checksum = checksum(&next_header, offsetof(BlockHeader, metadata_checksum));
-                            memcpy(heap + heap_offset + header.next + split_header.next, &next_header, sizeof(BlockHeader));
-
-                        }
-                    }
-
-                    split_header.metadata_checksum = checksum(&split_header, offsetof(BlockHeader, metadata_checksum));
-                    memcpy(heap + heap_offset + header.next, &split_header, sizeof(BlockHeader));
-
-                }
-                
             header.metadata_checksum = checksum(&header, offsetof(BlockHeader, metadata_checksum));
             header.payload_checksum = checksum(heap + heap_offset + ALIGNMENT, size(header));
             memcpy(heap + heap_offset, &header, sizeof(BlockHeader));
 
             return heap + heap_offset + ALIGNMENT;
 
-            }
         }
-        heap_offset += header.next;
+
+        BlockHeader split_header = {0};
+
+        split_header.next = space;
+        split_header.prev = header.next - space;
+
+        split_header.state = FREE;
+
+        header.next -= space;
+                    
+        if (heap_offset + header.next + split_header.next >= heap_size) {
+
+            split_header.metadata_checksum = checksum(&split_header, offsetof(BlockHeader, metadata_checksum));
+            memcpy(heap + heap_offset + header.next, &split_header, sizeof(BlockHeader));   
+        
+            header.metadata_checksum = checksum(&header, offsetof(BlockHeader, metadata_checksum));
+            header.payload_checksum = checksum(heap + heap_offset + ALIGNMENT, size(header));
+            memcpy(heap + heap_offset, &header, sizeof(BlockHeader));
+
+
+            return heap + heap_offset + ALIGNMENT;
+        }   
+
+        BlockHeader next_header = {0};
+        memcpy(&next_header, heap + heap_offset + header.next + split_header.next, sizeof(BlockHeader));
+
+        next_header.prev = space;
+        next_header.metadata_checksum = checksum(&next_header, offsetof(BlockHeader, metadata_checksum));
+
+        memcpy(heap + heap_offset + header.next + split_header.next, &next_header, sizeof(BlockHeader));
+
+        split_header.metadata_checksum = checksum(&split_header, offsetof(BlockHeader, metadata_checksum));
+        memcpy(heap + heap_offset + header.next, &split_header, sizeof(BlockHeader));   
+        
+        header.metadata_checksum = checksum(&header, offsetof(BlockHeader, metadata_checksum));
+        header.payload_checksum = checksum(heap + heap_offset + ALIGNMENT, size(header));
+        memcpy(heap + heap_offset, &header, sizeof(BlockHeader));
+
+
+        return heap + heap_offset + ALIGNMENT;
+
     }
     return NULL;
 }
@@ -228,7 +256,7 @@ size_t mm_read(void *ptr, size_t offset, void *buf, size_t len) {
     BlockHeader header = {0};
     memcpy(&header, byte - ALIGNMENT, sizeof(BlockHeader));
 
-    if (!valid_metadata(&header)|| offset > header.data_size || len > header.data_size - offset) return 0;
+    if (!valid_metadata(header) || offset > header.data_size || len > header.data_size - offset) return 0;
 
     if (header.state != ALLOCATED) return 0;
 
@@ -252,7 +280,7 @@ size_t mm_write(void *ptr, size_t offset, const void *src, size_t len) {
     BlockHeader header = {0};
     memcpy(&header, byte - ALIGNMENT, sizeof(BlockHeader));
 
-    if (!valid_metadata(&header) || offset > header.data_size || len > header.data_size - offset) return 0;
+    if (!valid_metadata(header) || offset > header.data_size || len > header.data_size - offset) return 0;
 
     if (header.state != ALLOCATED) return 0;
 
@@ -279,7 +307,7 @@ void mm_free(void *ptr) {
     BlockHeader header = {0};
     memcpy(&header, byte - ALIGNMENT, sizeof(BlockHeader));
 
-    if (!valid_metadata(&header) || header.state != ALLOCATED) return;
+    if (!valid_metadata(header) || header.state != ALLOCATED) return;
 
     PatternStorage pattern_storage = {0};
     memcpy(&pattern_storage, heap, sizeof(PatternStorage));
@@ -296,51 +324,47 @@ void mm_free(void *ptr) {
     header.metadata_checksum = checksum(&header, offsetof(BlockHeader, metadata_checksum));
     memcpy(byte - ALIGNMENT, &header, sizeof(BlockHeader));
 
-
-
     /* Coalescing logic */
 
-    // BlockHeader next_header = {0};
-    // memcpy(&next_header, header_ptr + header.next, sizeof(BlockHeader));
+    // bool next_free = false;
 
-    // BlockHeader prev_header = {0};
-    // memcpy(&prev_header, header_ptr - header.prev, sizeof(BlockHeader));
+    // if (byte - ALIGNMENT + header.next < heap + heap_size) {
 
-    // BlockHeader new_header = {0};
-    // memcpy(&new_header, &header, sizeof(BlockHeader));
+    //     BlockHeader next_header = {0};
+    //     memcpy(&next_header, byte - ALIGNMENT + header.next, sizeof(BlockHeader));
 
-    // new_header.free = true;
+    //     if (valid_metadata(next_header) || next_header.state == FREE) {
 
-    // if (next_header.id == HEADER_ID && next_header.free) new_header.next += next_header.next;
+    //         validate_free_block(&next_header, byte + header.next, pattern_storage.pattern);
 
-    // if (prev_header.id == HEADER_ID && prev_header.free) {
+    //         if (next_header.state != QUARANTINED) {
 
-    //     new_header.next += prev_header.next;
-    //     new_header.prev = prev_header.prev;
+    //             next_free = true;
+    //             restore_pattern(byte - ALIGNMENT + header.next, sizeof(BlockHeader), pattern_storage.pattern);
+    //             if (byte - ALIGNMENT + header.next + next_header.next < heap + heap_size) {
+    //                 BlockHeader final_block = {0};
 
-    //     header_ptr -= header.prev;
+
+    //             }
+
+    //         }
+    //     }
     // }
 
-    // new_header.size = new_header.next - ALIGNMENT;
+    // if (byte - ALIGNMENT - header.prev >= heap + ALIGNMENT) {
 
-    // memcpy(header_ptr, &new_header, sizeof(BlockHeader));
+    //     BlockHeader prev_header = {0};
+    //     memcpy(&prev_header, byte - ALIGNMENT - header.prev, sizeof(BlockHeader));
 
-    // HeapPattern heap_pattern = {0};
-    // memcpy(&heap_pattern, heap, sizeof(HeapPattern));
+    //     if (valid_metadata(prev_header) || prev_header.state == FREE) {
 
-    // for (size_t i = 0; i < new_header.size / PATTERN_SIZE; i++) {
+    //         validate_free_block(&prev_header, byte - header.prev, pattern_storage.pattern);
 
-    //     memcpy(header_ptr + ALIGNMENT + PATTERN_SIZE * i, heap_pattern.pattern, PATTERN_SIZE);
+    //         if (prev_header.state != QUARANTINED) {
 
-    // }
+    //             restore_pattern(byte - ALIGNMENT, sizeof(BlockHeader), pattern_storage.pattern);
 
-    // BlockHeader header_after_free = {0};
-    // memcpy(&header_after_free, header_ptr + new_header.next, sizeof(BlockHeader));
-
-    // if (header_after_free.id == HEADER_ID) {
-
-    //     header_after_free.prev = new_header.next;
-    //     memcpy(header_ptr + new_header.next, &header_after_free, sizeof(BlockHeader));
-
+    //         }
+    //     }
     // }
 }
