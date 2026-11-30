@@ -193,38 +193,31 @@ void *mm_malloc(size_t data_size) {
 
         /* Block splitting logic */
 
-        if (space < 2 * ALIGNMENT) {
+        if (space >= 2 * ALIGNMENT) {
 
-            header.metadata_checksum = checksum(&header, offsetof(BlockHeader, metadata_checksum));
-            header.payload_checksum = checksum(heap + heap_offset + ALIGNMENT, size(header));
-            memcpy(heap + heap_offset, &header, sizeof(BlockHeader));
+            BlockHeader split_header = {0};
 
-            return heap + heap_offset + ALIGNMENT;
+            split_header.next = space;
+            split_header.prev = header.next - space;
 
+            split_header.state = FREE;
+
+            header.next -= space;
+                        
+            if (heap_offset + header.next + split_header.next < heap_size) {
+
+                BlockHeader next_header = {0};
+                memcpy(&next_header, heap + heap_offset + header.next + split_header.next, sizeof(BlockHeader));
+
+                if (valid_metadata(next_header)) {
+                    next_header.prev = space;
+                    next_header.metadata_checksum = checksum(&next_header, offsetof(BlockHeader, metadata_checksum));
+                    memcpy(heap + heap_offset + header.next + split_header.next, &next_header, sizeof(BlockHeader));
+                }
+            }   
+            split_header.metadata_checksum = checksum(&split_header, offsetof(BlockHeader, metadata_checksum));
+            memcpy(heap + heap_offset + header.next, &split_header, sizeof(BlockHeader));   
         }
-
-        BlockHeader split_header = {0};
-
-        split_header.next = space;
-        split_header.prev = header.next - space;
-
-        split_header.state = FREE;
-
-        header.next -= space;
-                    
-        if (heap_offset + header.next + split_header.next < heap_size) {
-
-            BlockHeader next_header = {0};
-            memcpy(&next_header, heap + heap_offset + header.next + split_header.next, sizeof(BlockHeader));
-
-            next_header.prev = space;
-            next_header.metadata_checksum = checksum(&next_header, offsetof(BlockHeader, metadata_checksum));
-
-            memcpy(heap + heap_offset + header.next + split_header.next, &next_header, sizeof(BlockHeader));
-        }   
-
-        split_header.metadata_checksum = checksum(&split_header, offsetof(BlockHeader, metadata_checksum));
-        memcpy(heap + heap_offset + header.next, &split_header, sizeof(BlockHeader));   
         
         header.metadata_checksum = checksum(&header, offsetof(BlockHeader, metadata_checksum));
         header.payload_checksum = checksum(heap + heap_offset + ALIGNMENT, size(header));
@@ -255,7 +248,6 @@ size_t mm_read(void *ptr, size_t offset, void *buf, size_t len) {
     memcpy((uint8_t *)buf, read, len);
 
     return len;
-
 }
 
 size_t mm_write(void *ptr, size_t offset, const void *src, size_t len) {
@@ -281,7 +273,6 @@ size_t mm_write(void *ptr, size_t offset, const void *src, size_t len) {
     memcpy(byte - ALIGNMENT, &header, sizeof(BlockHeader));
 
     return len;
-
 }
 
 void mm_free(void *ptr) {
@@ -295,15 +286,15 @@ void mm_free(void *ptr) {
 
     if (!valid_metadata(header) || header.state != ALLOCATED) return;
 
-    PatternStorage pattern_storage = {0};
-    memcpy(&pattern_storage, heap, sizeof(PatternStorage));
-
-    if (!valid_pattern_storage(pattern_storage)) return;
-
     validate_allocated_block(&header, byte);
 
     if (header.state == QUARANTINED) return;
 
+    PatternStorage pattern_storage = {0};
+    memcpy(&pattern_storage, heap, sizeof(PatternStorage));
+
+    if (!valid_pattern_storage(pattern_storage)) return;
+    
     restore_pattern(byte, size(header), pattern_storage.pattern);
 
     header.state = FREE;
@@ -332,10 +323,12 @@ void mm_free(void *ptr) {
 
         BlockHeader final_header = {0};
         memcpy(&final_header, byte - ALIGNMENT + header.next, sizeof(BlockHeader));
-        final_header.prev = header.next;
-        final_header.metadata_checksum = checksum(&final_header, offsetof(BlockHeader, metadata_checksum));
-        memcpy(byte - ALIGNMENT + header.next, &final_header, sizeof(BlockHeader));
 
+        if (valid_metadata(final_header)) {
+            final_header.prev = header.next;
+            final_header.metadata_checksum = checksum(&final_header, offsetof(BlockHeader, metadata_checksum));
+            memcpy(byte - ALIGNMENT + header.next, &final_header, sizeof(BlockHeader));
+        }
     }
 
     coalesce_prev: 
@@ -360,9 +353,11 @@ void mm_free(void *ptr) {
 
         BlockHeader final_header = {0};
         memcpy(&final_header, byte - ALIGNMENT + header.next, sizeof(BlockHeader));
-        final_header.prev = prev_header.next;
-        final_header.metadata_checksum = checksum(&final_header, offsetof(BlockHeader, metadata_checksum));
-        memcpy(byte - ALIGNMENT + header.next, &final_header, sizeof(BlockHeader));
 
+        if (valid_metadata(final_header)) {
+            final_header.prev = prev_header.next;
+            final_header.metadata_checksum = checksum(&final_header, offsetof(BlockHeader, metadata_checksum));
+            memcpy(byte - ALIGNMENT + header.next, &final_header, sizeof(BlockHeader));
+        }
     }
 }
