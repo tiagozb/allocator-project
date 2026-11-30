@@ -44,7 +44,7 @@ _Static_assert(ALIGNMENT % PATTERN_SIZE == 0, "Error: Pattern doesn't fit in ali
 
 /* HELPER FUNCTIONS */
 
-static size_t size(BlockHeader header) {
+static size_t payload_capacity(BlockHeader header) {
     return header.next - ALIGNMENT;
 }
 
@@ -91,7 +91,7 @@ static void validate_free_block(BlockHeader *header, void *payload, void *patter
     /* Sets state to quarantined and saves the header in heap if corrupted */
 
     uint8_t *byte = (uint8_t *)payload;
-    if (!valid_pattern(byte, size(*header), pattern)) {
+    if (!valid_pattern(byte, payload_capacity(*header), pattern)) {
         header->state = QUARANTINED;
         header->metadata_checksum = checksum(header, offsetof(BlockHeader, metadata_checksum));
         memcpy(byte - ALIGNMENT, header, sizeof(BlockHeader));
@@ -105,7 +105,7 @@ static void validate_allocated_block(BlockHeader *header, void *payload) {
     /* Sets state to quarantined and saves the header in heap if corrupted */
 
     uint8_t *byte = (uint8_t *)payload;
-    if (header->payload_checksum != checksum(byte, size(*header))){
+    if (header->payload_checksum != checksum(byte, payload_capacity(*header))){
         header->state = QUARANTINED;
         header->metadata_checksum = checksum(header, offsetof(BlockHeader, metadata_checksum));
         memcpy(byte - ALIGNMENT, header, sizeof(BlockHeader));
@@ -170,11 +170,12 @@ void *mm_malloc(size_t data_size) {
         memcpy(&header, heap + heap_offset, sizeof(BlockHeader));
 
         if (!valid_metadata(header)) {
+            /* If metadata is corrupted, moves along the heap until it finds a valid header */
             heap_offset += ALIGNMENT;
             continue;
         }
         
-        if (header.state != FREE || data_size > size(header)) {
+        if (header.state != FREE || data_size > payload_capacity(header)) {
             heap_offset += header.next;
             continue;
         }
@@ -186,7 +187,7 @@ void *mm_malloc(size_t data_size) {
             continue;
         }
 
-        size_t space = size(header) - ALIGN_UP(data_size);
+        size_t space = payload_capacity(header) - ALIGN_UP(data_size);
 
         header.data_size = data_size;
         header.state = ALLOCATED;
@@ -199,11 +200,12 @@ void *mm_malloc(size_t data_size) {
 
             split_header.next = space;
             split_header.prev = header.next - space;
-
             split_header.state = FREE;
 
             header.next -= space;
-                        
+            
+            /* Updating next block after splitting */
+
             if (heap_offset + header.next + split_header.next < heap_size) {
 
                 BlockHeader next_header = {0};
@@ -220,7 +222,7 @@ void *mm_malloc(size_t data_size) {
         }
         
         header.metadata_checksum = checksum(&header, offsetof(BlockHeader, metadata_checksum));
-        header.payload_checksum = checksum(heap + heap_offset + ALIGNMENT, size(header));
+        header.payload_checksum = checksum(heap + heap_offset + ALIGNMENT, payload_capacity(header));
         memcpy(heap + heap_offset, &header, sizeof(BlockHeader));
 
         return heap + heap_offset + ALIGNMENT;
@@ -230,6 +232,8 @@ void *mm_malloc(size_t data_size) {
 
 size_t mm_read(void *ptr, size_t offset, void *buf, size_t len) {
     
+    if (len == 0) return 0;
+
     uint8_t *byte = (uint8_t *)ptr;
 
     if (byte == NULL || byte < heap + 2 * ALIGNMENT || byte >= heap + heap_size) return 0;
@@ -252,6 +256,8 @@ size_t mm_read(void *ptr, size_t offset, void *buf, size_t len) {
 
 size_t mm_write(void *ptr, size_t offset, const void *src, size_t len) {
 
+    if (len == 0) return 0;
+
     uint8_t *byte = (uint8_t *)ptr;
 
     if (byte == NULL || byte < heap + 2 * ALIGNMENT || byte >= heap + heap_size) return 0;
@@ -269,7 +275,7 @@ size_t mm_write(void *ptr, size_t offset, const void *src, size_t len) {
     uint8_t *write = byte + offset;
     memcpy(write, (uint8_t *)src, len);
 
-    header.payload_checksum = checksum(byte, size(header));
+    header.payload_checksum = checksum(byte, payload_capacity(header));
     memcpy(byte - ALIGNMENT, &header, sizeof(BlockHeader));
 
     return len;
@@ -295,7 +301,7 @@ void mm_free(void *ptr) {
 
     if (!valid_pattern_storage(pattern_storage)) return;
     
-    restore_pattern(byte, size(header), pattern_storage.pattern);
+    restore_pattern(byte, payload_capacity(header), pattern_storage.pattern);
 
     header.state = FREE;
     header.metadata_checksum = checksum(&header, offsetof(BlockHeader, metadata_checksum));
