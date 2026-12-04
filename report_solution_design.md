@@ -1,18 +1,9 @@
-Replace this example text with your own report.
-
-Explain the structure of your allocator, its allocation strategy, metadata, and integrity mechanisms. Refer to relevant parts of your implementation.
-
-A design figure can be included and referenced as shown below. The image should be your own hand-drawn design diagram.
-
-![Example allocator design](example-design.png)
-{@fig:allocator-design|Example allocator design showing the main memory regions}
-
-As shown in [@fig:allocator-design], a figure can be referred to directly in the text.
-
-To cite a technical source, use a named citation key such as:
-
 ```text
-[^example2008]
+The foundation for my memory allocator design was based on reading section 9.9 of Computer Systems, a Programmer's Perspective[^csapp], detailing the functionality of a dynamic memory allocator. My design is an implicit free-list allocator, which uses separates the heap into blocks of memory which can be used to store user data. Each block has a 40 byte header, which contains information such as the next and previous block locations, allocation size, block state and checksums. 
 ```
-
-Replace the example citation with citations to sources that you actually use.
+```text
+My allocator uses a first-fit allocation strategy[^csapp], which I chose as it is a faster allocation strategy, as it doesn't have to search the entire heap. On calling malloc, my allocator performs block-splitting, where a new free block is created with available space that is not needed for the user. Padding is kept between the user data and the next block to maintain a 40 byte alignment. On calling free, my allocator performs coalescing[^csapp], where adjacent free blocks are joined together to make one large free block, which is available to be allocated. Coalescing[^csapp] is performed in O(1) time with the use of a doubly linked free-list. The first 40 bytes of the heap are used to store the initial 5-byte pattern detected by the heap, as well as its checksum. The next 40 bytes are used for the first header. 40 byte headers are used to maintain alignment.
+```
+```text
+To handle fault detection and containment, my solution uses CRC32 checksums, which are calculated for the headers and for the payload data on allocated blocks. When finding a free block in malloc, a failed checksum for a header will cause the allocator to search the heap in 40 byte increments to find the next header. If a payload checksum occurs, or if a free block has an incorrect pattern, the block is set to a quarantined state, and it cannot be used again.
+```
