@@ -1,14 +1,10 @@
 # Compiled binaries
 liballocator.so
 testharness
-
-# Local development files
-Dockerfile
-TESTHARNESS.md
+benchmark
 
 # macOS files
 .DS_Store
 
-# Crash dumps
-core
-core.*
+# Benchmark results
+results.txt
