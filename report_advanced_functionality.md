@@ -1,11 +1,3 @@
-Replace this example text with your own report.
+As additional functionality, I implemented a realloc function in my allocator, which resizes a previously allocated data block within the heap.
 
-Describe and justify any advanced algorithms, optimisation, additional functionality, or other work beyond a straightforward implementation. Where appropriate, support the discussion with measurements, a table, or a hand-drawn design figure.
-
-If an external algorithm or technique informed the work, cite it using a named citation such as:
-
-```text
-[^example2008]
-```
-
-Or in use looks like this [^example2008].
+In the case that the new sizing will not be able to fit in the current allocated block, my implementation first tries to absorb the next block if it is free. It will then create a new free block with any leftover space after resizing to free up data. If there is no still no space after checking this, it will call malloc and write the previous data to a newly allocated block, returning the new pointer after freeing the previously allocated block.
